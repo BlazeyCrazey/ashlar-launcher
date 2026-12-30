@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://cdn.modrinth.com">
+<title>Ashlar Launcher</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11 2h10v8H11zM6 12h9v8H6zM17 12h9v8h-9zM2 22h9v8H2zM21 22h9v8h-9z"/></svg>
+    <span>Ashlar</span>
+  </div>
+  <button id="new" class="new">New instance</button>
+  <nav id="list" aria-label="Instances"></nav>
+  <div id="account" class="account"></div>
+</aside>
+<main id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="create" aria-labelledby="create-title">
+  <form method="dialog">
+    <h2 id="create-title">New instance</h2>
+    <label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
+    <div class="row">
+      <label>Minecraft version <select name="game"></select></label>
+      <label>Mod loader <select name="loader">
+        <option value="vanilla">None (vanilla)</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option>
+      </select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="snapshots"> Show snapshots and old versions</label>
+    <label id="loader-row" hidden>Loader version <select name="loaderVersion"></select></label>
+    <p id="create-note" class="note" role="status"></p>
+    <div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create instance</button></div>
+  </form>
+</dialog>
+
+<dialog id="signin" aria-labelledby="signin-title">
+  <h2 id="signin-title">Sign in with Microsoft</h2>
+  <p>Open Microsoft’s page and enter this code. This window closes by itself when you’re done.</p>
+  <output id="code"></output>
+  <div class="actions"><button type="button" id="signin-cancel">Cancel</button><button type="button" id="signin-open" class="primary">Copy code and open page</button></div>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

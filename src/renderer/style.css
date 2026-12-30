@@ -1,0 +1,83 @@
+:root {
+  color-scheme: dark;
+  --joint: #15191b; --stone: #1d2224; --block: #293033; --raised: #344044; --edge: #46545a;
+  --text: #e6ebea; --muted: #9fb0b1; --lichen: #cfdc55; --on-lichen: #20240a; --rust: #ef9274;
+  --display: Bahnschrift, 'Segoe UI Semibold', sans-serif;
+  font: 14px/1.5 'Segoe UI', system-ui, sans-serif; color: var(--text); background: var(--stone);
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { height: 100vh; display: grid; grid-template-columns: 248px minmax(0, 1fr); overflow: hidden; }
+h1, h2, h3, .brand, .play, .wall-meta { font-family: var(--display); font-weight: 600; }
+button, input, select { font: inherit; color: inherit; border: 0; border-radius: 2px; background: var(--block); padding: 8px 12px; }
+input, select { width: 100%; background: var(--joint); border: 1px solid var(--edge); }
+button { cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { background: var(--raised); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--lichen); outline-offset: 2px; }
+.primary { background: var(--lichen); color: var(--on-lichen); font-weight: 600; }
+.primary:hover:not(:disabled) { background: #dfea74; }
+
+aside { background: var(--joint); padding: 16px 12px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 22px; padding: 0 4px; }
+.brand svg { width: 28px; fill: var(--lichen); }
+.new { text-align: left; }
+nav { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; margin: 0 -4px; padding: 4px; }
+nav button { text-align: left; padding: 9px 12px; background: var(--stone); overflow: hidden; }
+nav button strong, nav button small { display: block; overflow: hidden; text-overflow: ellipsis; }
+nav button strong { font-weight: 600; }
+nav small, .note, .muted { color: var(--muted); }
+nav button[aria-current=true] { background: var(--raised); box-shadow: inset 4px 0 var(--lichen); }
+.account { border-top: 1px solid var(--block); padding-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.account span { overflow: hidden; text-overflow: ellipsis; }
+.account button:only-child { width: 100%; }
+
+main { display: flex; flex-direction: column; min-height: 0; }
+.wall { position: relative; height: 196px; flex: none; background: var(--joint); overflow: hidden; }
+.wall svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wall-text { position: absolute; inset: auto 28px 22px; display: flex; align-items: end; justify-content: space-between; gap: 24px; }
+.plate { background: var(--joint); padding: 10px 16px 12px; min-width: 0; }
+.plate h1 { font-size: 30px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wall-meta { color: var(--muted); font-weight: 400; }
+.play { font-size: 20px; padding: 14px 34px; box-shadow: 0 0 0 4px var(--joint); flex: none; }
+.play.stop { background: var(--rust); color: #2b0f06; }
+.progress { padding: 10px 28px; background: var(--block); display: flex; align-items: center; gap: 16px; }
+.progress span { min-width: 220px; font-variant-numeric: tabular-nums; }
+.progress progress { flex: 1; height: 8px; appearance: none; border: 0; }
+.progress progress::-webkit-progress-bar { background: var(--joint); }
+.progress progress::-webkit-progress-value { background: var(--lichen); }
+.tabs { display: flex; gap: 4px; padding: 14px 28px 0; }
+.tabs button { background: none; color: var(--muted); border-bottom: 3px solid transparent; }
+.tabs button[aria-selected=true] { color: var(--text); border-color: var(--lichen); }
+.panel { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 28px 28px; }
+.panel h3 { margin: 22px 0 8px; font-size: 16px; }
+.panel h3:first-child { margin-top: 0; }
+.mod { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; background: var(--block); margin-bottom: 3px; }
+.mod.plain { grid-template-columns: minmax(0, 1fr) auto; }
+.mod img, .mod .blank { width: 40px; height: 40px; background: var(--raised); border-radius: 2px; object-fit: cover; }
+.mod p { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod button { background: var(--raised); }
+.mod button:hover:not(:disabled) { background: var(--edge); }
+.mod.off strong { color: var(--muted); text-decoration: line-through; }
+.buttons, .actions { display: flex; gap: 8px; }
+pre { font: 12px/1.55 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.settings { max-width: 460px; display: grid; gap: 16px; }
+label { display: grid; gap: 5px; color: var(--muted); }
+label input, label select { color: var(--text); }
+.path { user-select: text; overflow-wrap: anywhere; }
+.empty { margin: auto; text-align: center; max-width: 380px; display: grid; gap: 14px; justify-items: center; }
+.empty svg { width: 96px; fill: var(--raised); }
+
+dialog { margin: auto; width: 470px; border: 0; border-radius: 3px; padding: 24px; background: var(--stone); color: var(--text); box-shadow: 0 0 0 1px var(--edge), 0 24px 60px #0009; }
+dialog::backdrop { background: #0b0e0fb8; }
+dialog form { display: grid; gap: 14px; }
+dialog h2 { font-size: 22px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.check { display: flex; align-items: center; gap: 8px; }
+.check input { width: 16px; height: 16px; accent-color: var(--lichen); }
+.note:empty { display: none; }
+.actions { justify-content: flex-end; margin-top: 6px; }
+#code { display: block; margin: 18px 0; padding: 14px; background: var(--joint); text-align: center; font: 600 30px var(--display); letter-spacing: .12em; user-select: text; }
+#toast { position: fixed; right: 24px; bottom: 24px; max-width: 420px; padding: 12px 16px; background: var(--raised); box-shadow: 0 8px 30px #0008; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; visibility: hidden; }
+#toast.show { visibility: visible; }
+#toast.error { box-shadow: inset 4px 0 var(--rust), 0 8px 30px #0008; }

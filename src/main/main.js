@@ -1,0 +1,194 @@
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MICROSOFT_CLIENT_ID } from '../config.js';
+import { layout, readJson, writeJson } from '../core/store.js';
+import { getManifest } from '../core/versions.js';
+import { listLoaderVersions } from '../core/loaders.js';
+import * as instances from '../core/instances.js';
+import * as mods from '../core/mods.js';
+import { installInstance } from '../core/install.js';
+import { launch } from '../core/launch.js';
+import { startSignIn, finishSignIn, refreshAccount } from '../core/auth.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+if (process.env.ASHLAR_HOME) app.setPath('userData', path.resolve(process.env.ASHLAR_HOME, 'app'));
+const settingsFile = path.join(app.getPath('userData'), 'settings.json');
+const accountFile = path.join(app.getPath('userData'), 'account.bin');
+
+let win, dirs, settings, account = null, signIn = null, installing = null;
+const running = new Map(); // instance id -> child process
+const logs = new Map(); // instance id -> recent lines
+
+const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
+const useDataFolder = () => { dirs = layout(settings.dataDir ?? path.join(process.env.ASHLAR_HOME ? path.resolve(process.env.ASHLAR_HOME) : app.getPath('userData'), 'data')); };
+
+async function loadAccount() {
+  try { account = JSON.parse(safeStorage.decryptString(await fs.readFile(accountFile))); } catch { account = null; }
+}
+async function saveAccount(value) {
+  account = value;
+  if (!value) return fs.rm(accountFile, { force: true });
+  if (!safeStorage.isEncryptionAvailable()) return; // keep it for this session only
+  await fs.mkdir(path.dirname(accountFile), { recursive: true });
+  await fs.writeFile(accountFile, safeStorage.encryptString(JSON.stringify(value)));
+}
+async function freshAccount() {
+  if (!account || account.expires > Date.now() + 300_000) return account;
+  try { await saveAccount(await refreshAccount(MICROSOFT_CLIENT_ID, account.refreshToken)); } catch (e) {
+    if (e.expired) { await saveAccount(null); send('state'); throw e; }
+    // Offline: this account's ownership was checked before, and single-player still works.
+  }
+  return account;
+}
+
+const openExternal = (url) => {
+  const { protocol, hostname } = new URL(url);
+  if (protocol === 'https:' && ['modrinth.com', 'www.microsoft.com', 'microsoft.com', 'login.microsoftonline.com'].includes(hostname)) return shell.openExternal(url);
+  throw new Error('That link is not allowed.');
+};
+
+const get = (id) => instances.getInstance(dirs, id);
+const notRunning = (id) => { if (running.has(id) || installing?.id === id) throw new Error('Close the game first.'); };
+
+const api = {
+  async state() {
+    return {
+      instances: await instances.listInstances(dirs), account: account && { id: account.id, name: account.name },
+      signInReady: Boolean(MICROSOFT_CLIENT_ID), dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
+    };
+  },
+  async versions() {
+    const { latest, versions } = await getManifest(dirs);
+    return { latest, versions: versions.map(({ id, type }) => ({ id, type })) };
+  },
+  loaderVersions: (loader, game) => listLoaderVersions(loader, game),
+  createInstance: (options) => instances.createInstance(dirs, options),
+  updateInstance: (id, { name, memoryMb }) => instances.updateInstance(dirs, id, { name, memoryMb }),
+  async removeInstance(id) {
+    notRunning(id);
+    const instance = await get(id);
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Move to Recycle Bin', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: `Remove “${instance.name}”?`, detail: 'Its worlds, mods and settings go to the Recycle Bin.',
+    });
+    if (response !== 0) return false;
+    await shell.trashItem(instances.instanceFolder(dirs, id));
+    logs.delete(id);
+    return true;
+  },
+  async openFolder(id) { const error = await shell.openPath((await get(id)).gameDir); if (error) throw new Error(error); },
+
+  async play(id) {
+    notRunning(id);
+    if (installing) throw new Error('Another instance is still installing.');
+    const controller = new AbortController();
+    installing = { id, controller };
+    try {
+      const instance = await get(id);
+      const player = await freshAccount();
+      let last = 0;
+      const install = await installInstance(dirs, instance, {
+        signal: controller.signal,
+        onStatus: (s) => { if (s.done === undefined || s.done === s.total || Date.now() - last > 80) { last = Date.now(); send('progress', { id, ...s }); } },
+      });
+      controller.signal.throwIfAborted();
+      logs.set(id, []);
+      const child = await launch({ dirs, instance, install, account: player, memoryMb: instance.memoryMb }, {
+        onLog(lines) {
+          const kept = logs.get(id) ?? [];
+          kept.push(...lines);
+          if (kept.length > 2000) kept.splice(0, kept.length - 2000);
+          logs.set(id, kept);
+          send('log', { id, lines });
+        },
+        onExit(code) { running.delete(id); send('exit', { id, code, stopped: child.killed }); },
+      });
+      if (child.exitCode === null) running.set(id, child);
+      await instances.updateInstance(dirs, id, { lastPlayed: Date.now() });
+      return true;
+    } catch (e) {
+      if (controller.signal.aborted) return false;
+      throw e;
+    } finally { installing = null; }
+  },
+  cancelInstall() { installing?.controller.abort(); },
+  stop(id) { running.get(id)?.kill(); },
+  log: (id) => logs.get(id) ?? [],
+
+  searchMods: async (id, text, offset) => mods.searchMods(await get(id), text, offset),
+  installMod: async (id, project) => { notRunning(id); return mods.installMod(await get(id), project); },
+  listMods: async (id) => mods.listMods(await get(id)),
+  setModEnabled: async (id, file, enabled) => { notRunning(id); return mods.setModEnabled(await get(id), file, enabled); },
+  async removeMod(id, file) {
+    notRunning(id);
+    const instance = await get(id);
+    await shell.trashItem(mods.modPath(instance, file));
+    await mods.forgetMod(instance, file);
+  },
+
+  async signIn() {
+    if (!MICROSOFT_CLIENT_ID) throw new Error('Sign-in is not set up in this build yet. See README.md.');
+    signIn?.abort();
+    const controller = signIn = new AbortController();
+    const start = await startSignIn(MICROSOFT_CLIENT_ID, controller.signal);
+    finishSignIn(MICROSOFT_CLIENT_ID, start, controller.signal)
+      .then(async (value) => { await saveAccount(value); send('signin', { ok: true }); })
+      .catch((e) => { if (!controller.signal.aborted) send('signin', { ok: false, message: e.message }); });
+    return { code: start.code, url: start.url };
+  },
+  cancelSignIn() { signIn?.abort(); },
+  signOut: () => saveAccount(null),
+  openExternal,
+
+  async chooseDataFolder() {
+    if (running.size || installing) throw new Error('Close the game first.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Choose where instances and game files are kept', properties: ['openDirectory', 'createDirectory'] });
+    if (canceled) return false;
+    settings.dataDir = path.basename(filePaths[0]) === 'AshlarLauncher' ? filePaths[0] : path.join(filePaths[0], 'AshlarLauncher');
+    await writeJson(settingsFile, settings);
+    useDataFolder();
+    return true;
+  },
+};
+
+ipcMain.handle('api', async (event, name, ...args) => {
+  if (event.senderFrame !== win?.webContents.mainFrame || !Object.hasOwn(api, name)) return { error: 'Not allowed.' };
+  try { return { value: await api[name](...args) }; } catch (e) {
+    console.error(name, e);
+    return { error: e.message };
+  }
+});
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1120, height: 720, minWidth: 820, minHeight: 560, backgroundColor: '#1d2224', title: 'Ashlar Launcher', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  win.removeMenu();
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('close', (e) => {
+    if (!running.size && !installing) return;
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'question', buttons: ['Keep open', 'Quit launcher'], defaultId: 0, cancelId: 0,
+      message: installing ? 'An instance is still installing.' : 'Minecraft is still running.',
+      detail: installing ? 'Quitting stops the install. It continues where it left off next time.' : 'The game may close or lose its log if you quit the launcher.',
+    });
+    if (choice === 0) e.preventDefault(); else installing?.controller.abort();
+  });
+  win.loadFile(path.join(here, '../renderer/index.html'));
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(async () => {
+    settings = await readJson(settingsFile, {}).catch(() => ({}));
+    useDataFolder();
+    await loadAccount();
+    createWindow();
+  });
+}
