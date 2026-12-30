@@ -10,12 +10,17 @@ import * as instances from '../core/instances.js';
 import * as mods from '../core/mods.js';
 import { installInstance } from '../core/install.js';
 import { launch } from '../core/launch.js';
+import { modrinth } from '../core/sources/modrinth.js';
+import { curseforge } from '../core/sources/curseforge.js';
+import { importPack, installPack } from '../core/packs.js';
 import { startSignIn, finishSignIn, refreshAccount } from '../core/auth.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 if (process.env.ASHLAR_HOME) app.setPath('userData', path.resolve(process.env.ASHLAR_HOME, 'app'));
 const settingsFile = path.join(app.getPath('userData'), 'settings.json');
 const accountFile = path.join(app.getPath('userData'), 'account.bin');
+const keyFile = path.join(app.getPath('userData'), 'curseforge.bin');
+const sources = { modrinth: modrinth() }; // curseforge joins once there is a key
 
 let win, dirs, settings, account = null, signIn = null, installing = null;
 const running = new Map(); // instance id -> child process
@@ -24,15 +29,27 @@ const logs = new Map(); // instance id -> recent lines
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
 const useDataFolder = () => { dirs = layout(settings.dataDir ?? path.join(process.env.ASHLAR_HOME ? path.resolve(process.env.ASHLAR_HOME) : app.getPath('userData'), 'data')); };
 
+async function saveSecret(file, text) {
+  if (!safeStorage.isEncryptionAvailable()) return; // keep it for this session only
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, safeStorage.encryptString(text));
+}
+async function loadCurseForge() {
+  try { sources.curseforge = curseforge({ key: process.env.ASHLAR_CURSEFORGE_KEY || safeStorage.decryptString(await fs.readFile(keyFile)) }); } catch { delete sources.curseforge; }
+}
+const source = (name) => {
+  if (!['modrinth', 'curseforge'].includes(name)) throw new Error('Unknown source.');
+  if (!sources[name]) throw new Error('Add a CurseForge API key first.');
+  return sources[name];
+};
+
 async function loadAccount() {
   try { account = JSON.parse(safeStorage.decryptString(await fs.readFile(accountFile))); } catch { account = null; }
 }
 async function saveAccount(value) {
   account = value;
   if (!value) return fs.rm(accountFile, { force: true });
-  if (!safeStorage.isEncryptionAvailable()) return; // keep it for this session only
-  await fs.mkdir(path.dirname(accountFile), { recursive: true });
-  await fs.writeFile(accountFile, safeStorage.encryptString(JSON.stringify(value)));
+  await saveSecret(accountFile, JSON.stringify(value));
 }
 async function freshAccount() {
   if (!account || account.expires > Date.now() + 300_000) return account;
@@ -45,18 +62,31 @@ async function freshAccount() {
 
 const openExternal = (url) => {
   const { protocol, hostname } = new URL(url);
-  if (protocol === 'https:' && ['modrinth.com', 'www.microsoft.com', 'microsoft.com', 'login.microsoftonline.com'].includes(hostname)) return shell.openExternal(url);
+  if (protocol === 'https:' && ['modrinth.com', 'www.curseforge.com', 'console.curseforge.com', 'www.microsoft.com', 'microsoft.com', 'login.microsoftonline.com'].includes(hostname)) return shell.openExternal(url);
   throw new Error('That link is not allowed.');
 };
 
 const get = (id) => instances.getInstance(dirs, id);
 const notRunning = (id) => { if (running.has(id) || installing?.id === id) throw new Error('Close the game first.'); };
 
+/** One install at a time; reports progress under the given id. Returns null when cancelled. */
+async function exclusive(id, work) {
+  if (installing) throw new Error('Another install is still running.');
+  const controller = new AbortController();
+  installing = { id, controller };
+  let last = 0;
+  const onStatus = (s) => { if (s.done === undefined || s.done === s.total || Date.now() - last > 80) { last = Date.now(); send('progress', { id, ...s }); } };
+  try { return await work({ signal: controller.signal, onStatus }); } catch (e) {
+    if (controller.signal.aborted) return null;
+    throw e;
+  } finally { installing = null; }
+}
+
 const api = {
   async state() {
     return {
       instances: await instances.listInstances(dirs), account: account && { id: account.id, name: account.name },
-      signInReady: Boolean(MICROSOFT_CLIENT_ID), dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
+      signInReady: Boolean(MICROSOFT_CLIENT_ID), curseforge: Boolean(sources.curseforge), dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
     };
   },
   async versions() {
@@ -82,18 +112,11 @@ const api = {
 
   async play(id) {
     notRunning(id);
-    if (installing) throw new Error('Another instance is still installing.');
-    const controller = new AbortController();
-    installing = { id, controller };
-    try {
+    return exclusive(id, async ({ signal, onStatus }) => {
       const instance = await get(id);
       const player = await freshAccount();
-      let last = 0;
-      const install = await installInstance(dirs, instance, {
-        signal: controller.signal,
-        onStatus: (s) => { if (s.done === undefined || s.done === s.total || Date.now() - last > 80) { last = Date.now(); send('progress', { id, ...s }); } },
-      });
-      controller.signal.throwIfAborted();
+      const install = await installInstance(dirs, instance, { signal, onStatus });
+      signal.throwIfAborted();
       logs.set(id, []);
       const child = await launch({ dirs, instance, install, account: player, memoryMb: instance.memoryMb }, {
         onLog(lines) {
@@ -108,17 +131,43 @@ const api = {
       if (child.exitCode === null) running.set(id, child);
       await instances.updateInstance(dirs, id, { lastPlayed: Date.now() });
       return true;
-    } catch (e) {
-      if (controller.signal.aborted) return false;
-      throw e;
-    } finally { installing = null; }
+    });
   },
   cancelInstall() { installing?.controller.abort(); },
   stop(id) { running.get(id)?.kill(); },
   log: (id) => logs.get(id) ?? [],
 
-  searchMods: async (id, text, offset) => mods.searchMods(await get(id), text, offset),
-  installMod: async (id, project) => { notRunning(id); return mods.installMod(await get(id), project); },
+  async searchMods(id, name, text, offset) {
+    const { game, loader } = await get(id);
+    return source(name).search({ type: 'mod', text, offset, game, loader });
+  },
+  installMod: async (id, name, project) => { notRunning(id); return mods.installMod(await get(id), name, source(name), project); },
+  listManual: async (id) => mods.listManual(await get(id)),
+  async openManual(id, name) {
+    const item = (await mods.listManual(await get(id))).find((m) => m.name === name);
+    if (item) await openExternal(item.page);
+  },
+  collectManual: async (id) => { notRunning(id); return mods.collectManual(await get(id), app.getPath('downloads')); },
+
+  searchPacks: (name, text, offset) => source(name).search({ type: 'modpack', text, offset }),
+  packVersions: (name, project) => source(name).packVersions(project),
+  installPack: (options) => exclusive('pack', (track) => installPack(dirs, {
+    sourceName: options.source, project: options.project, versionId: options.versionId, name: options.name, sources: { ...sources, [options.source]: source(options.source) }, ...track,
+  })),
+  async importPack() {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Import a modpack', properties: ['openFile'], filters: [{ name: 'Modpacks', extensions: ['mrpack', 'zip'] }] });
+    return canceled ? null : exclusive('pack', (track) => importPack(dirs, filePaths[0], { sources, ...track }));
+  },
+
+  async setCurseForgeKey(value) {
+    const key = String(value ?? '').trim();
+    if (!key) { await fs.rm(keyFile, { force: true }); delete sources.curseforge; return; }
+    if (!/^[\x21-\x7e]+$/.test(key)) throw new Error('That does not look like an API key.');
+    const candidate = curseforge({ key });
+    await candidate.check();
+    await saveSecret(keyFile, key);
+    sources.curseforge = candidate;
+  },
   listMods: async (id) => mods.listMods(await get(id)),
   setModEnabled: async (id, file, enabled) => { notRunning(id); return mods.setModEnabled(await get(id), file, enabled); },
   async removeMod(id, file) {
@@ -173,8 +222,8 @@ function createWindow() {
     if (!running.size && !installing) return;
     const choice = dialog.showMessageBoxSync(win, {
       type: 'question', buttons: ['Keep open', 'Quit launcher'], defaultId: 0, cancelId: 0,
-      message: installing ? 'An instance is still installing.' : 'Minecraft is still running.',
-      detail: installing ? 'Quitting stops the install. It continues where it left off next time.' : 'The game may close or lose its log if you quit the launcher.',
+      message: installing ? 'An install is still running.' : 'Minecraft is still running.',
+      detail: installing ? 'Quitting stops it. Finished game downloads are kept, but a modpack has to be installed again.' : 'The game may close or lose its log if you quit the launcher.',
     });
     if (choice === 0) e.preventDefault(); else installing?.controller.abort();
   });
@@ -189,6 +238,7 @@ else {
     settings = await readJson(settingsFile, {}).catch(() => ({}));
     useDataFolder();
     await loadAccount();
+    await loadCurseForge();
     createWindow();
   });
 }

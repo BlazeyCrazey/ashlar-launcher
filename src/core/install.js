@@ -1,13 +1,11 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
-import { pipeline } from 'node:stream/promises';
-import yauzl from 'yauzl';
 import { download, downloadAll } from './http.js';
 import { readJson, safeJoin } from './store.js';
 import { getVanilla, resolveVersion, librariesFor, versionFile } from './versions.js';
 import { ensureJava } from './java.js';
 import { installLoader } from './loaders.js';
+import { eachEntry, writeEntry } from './zip.js';
 
 /** Download everything an instance needs. onStatus gets { step, done, total }. */
 export async function installInstance(dirs, instance, { onStatus = () => {}, signal } = {}) {
@@ -63,19 +61,7 @@ async function installAssets(dirs, version, instance, options) {
 }
 
 /** Unpack only library files, flat, so an archive cannot write anywhere else. */
-export function extractNatives(archive, target) {
-  return new Promise((resolve, reject) => {
-    yauzl.open(archive, { lazyEntries: true }, (error, zip) => {
-      if (error) return reject(error);
-      zip.on('error', reject).on('end', resolve).on('entry', (entry) => {
-        const name = path.basename(entry.fileName);
-        if (!/\.(dll|so|dylib|jnilib)$/i.test(name)) return zip.readEntry();
-        zip.openReadStream(entry, (e, stream) => {
-          if (e) return reject(e);
-          pipeline(stream, createWriteStream(path.join(target, name))).then(() => zip.readEntry(), reject);
-        });
-      });
-      zip.readEntry();
-    });
-  });
-}
+export const extractNatives = (archive, target) => eachEntry(archive, (entry) => {
+  const name = path.basename(entry.fileName);
+  return /\.(dll|so|dylib|jnilib)$/i.test(name) && ((stream) => writeEntry(stream, path.join(target, name)));
+});

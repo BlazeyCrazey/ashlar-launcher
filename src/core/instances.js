@@ -31,13 +31,18 @@ export async function getInstance(dirs, id) {
   return withPaths(dirs, await readJson(path.join(folder(dirs, id), 'instance.json')));
 }
 
-export async function createInstance(dirs, { name, game, loader = 'vanilla', loaderVersion = null, memoryMb = 4096 }) {
+/** Create an instance. It only becomes visible once `prepare` has filled its folder; if that fails, the folder is removed. */
+export async function createInstance(dirs, { name, game, loader = 'vanilla', loaderVersion = null, memoryMb = 4096, pack }, prepare) {
   if (!LOADERS[loader]) throw new Error('Unknown mod loader.');
   if (loader !== 'vanilla' && !loaderVersion) throw new Error(`${LOADERS[loader]} is not available for Minecraft ${game}.`);
   const title = clean(name);
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'instance';
-  const data = { id: `${slug}-${randomUUID().slice(0, 8)}`, name: title, game, loader, loaderVersion, memoryMb: memory(memoryMb), created: Date.now(), lastPlayed: null };
+  const data = { id: `${slug}-${randomUUID().slice(0, 8)}`, name: title, game, loader, loaderVersion, memoryMb: memory(memoryMb), created: Date.now(), lastPlayed: null, ...(pack && { pack }) };
   await fs.mkdir(path.join(folder(dirs, data.id), 'minecraft', 'mods'), { recursive: true });
+  try { await prepare?.(withPaths(dirs, data)); } catch (e) {
+    await fs.rm(folder(dirs, data.id), { recursive: true, force: true, maxRetries: 3 });
+    throw e;
+  }
   await writeJson(path.join(folder(dirs, data.id), 'instance.json'), data);
   return withPaths(dirs, data);
 }

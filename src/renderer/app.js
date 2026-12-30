@@ -2,7 +2,9 @@ const $ = (selector) => document.querySelector(selector);
 const LOADER = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
 const TINT = { vanilla: 195, fabric: 42, quilt: 285, forge: 215, neoforge: 22 };
 
-let state = { instances: [], running: [] }, selected = null, tab = 'mods', progress = {}, versions = null, modQuery = '';
+const SOURCE = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
+
+let state = { instances: [], running: [] }, selected = null, view = 'instance', tab = 'mods', progress = {}, versions = null, modQuery = '', packQuery = '', sourceName = 'modrinth';
 
 /** Build an element. Text always goes in as text, never as HTML. */
 function el(tag, props = {}, ...children) {
@@ -63,8 +65,9 @@ function wall(instance) {
 }
 
 function renderSide() {
+  $('#packs').setAttribute('aria-current', String(view === 'packs'));
   $('#list').replaceChildren(...state.instances.map((i) => el('button', {
-    'aria-current': String(i.id === selected), onclick: () => { selected = i.id; modQuery = ''; renderSide(); renderMain(); },
+    'aria-current': String(view === 'instance' && i.id === selected), onclick: () => { view = 'instance'; selected = i.id; modQuery = ''; renderSide(); renderMain(); },
   }, el('strong', {}, i.name), el('small', {}, `${i.game} · ${LOADER[i.loader]}${state.running.includes(i.id) ? ' · playing' : ''}`))));
   $('#account').replaceChildren(...(state.account
     ? [el('span', {}, state.account.name), el('button', { onclick: guard(async () => { await call('signOut'); await refresh(); }) }, 'Sign out')]
@@ -72,6 +75,7 @@ function renderSide() {
 }
 
 function renderMain() {
+  if (view === 'packs') return renderPacks();
   const instance = current();
   if (!instance) {
     const art = $('.brand svg').cloneNode(true);
@@ -101,16 +105,21 @@ function renderPlay() {
   button.title = !state.account && !isRunning ? 'Sign in to play the full game' : '';
   button.disabled = isInstalling;
   button.onclick = guard(() => (isRunning ? call('stop', instance.id) : play(instance.id)));
-  const bar = $('#progress'), p = progress[instance.id];
-  bar.hidden = !isInstalling;
-  if (!isInstalling) return;
+  renderProgress(instance.id);
+}
+
+function renderProgress(id) {
+  const bar = $('#progress'), p = progress[id];
+  if (!bar) return;
+  bar.hidden = state.installing !== id;
+  if (bar.hidden) return;
   if (!bar.firstChild) bar.append(el('span'), el('progress', { 'aria-label': 'Install progress' }), el('button', { onclick: () => call('cancelInstall') }, 'Cancel'));
   bar.children[0].textContent = p ? `${p.step}${p.total ? ` ${p.done} of ${p.total}` : ''}` : 'Starting';
   if (p?.total) { bar.children[1].max = p.total; bar.children[1].value = p.done; } else bar.children[1].removeAttribute('value');
 }
 
 async function play(id) {
-  if (state.installing) throw new Error('Another instance is still installing.');
+  if (state.installing) throw new Error('Another install is still running.');
   state.installing = id;
   delete progress[id];
   renderPlay();
@@ -127,15 +136,29 @@ async function renderMods(instance) {
     return panel.replaceChildren(el('p', { className: 'muted' }, 'Vanilla Minecraft can’t load mods. Create an instance with Fabric, Quilt, Forge or NeoForge to add some.'));
   }
   const installed = el('div'), results = el('div');
-  const search = el('input', { type: 'search', placeholder: 'Search Modrinth', 'aria-label': 'Search mods on Modrinth', value: modQuery });
-  panel.replaceChildren(el('h3', {}, 'Installed'), installed, el('h3', {}, 'Add mods'), search, el('p', { className: 'note' }, ''), results);
-  const note = panel.querySelector('.note');
-  let have = new Set(), hits = [], ticket = 0;
+  const manual = el('div');
+  panel.replaceChildren(manual, el('div', { className: 'subhead' }, el('h3', {}, 'Installed'),
+    el('button', { onclick: () => { results.scrollIntoView(); results.querySelector('input')?.focus(); } }, 'Add mods')), installed, el('h3', {}, 'Add mods'), results);
+  let have = new Set(), redraw = () => {};
+
+  const showManual = async () => {
+    const list = await call('listManual', instance.id);
+    manual.replaceChildren(...(list.length ? [el('div', { className: 'manual' },
+      el('strong', {}, list.length === 1 ? 'One file must be downloaded by hand' : `${list.length} files must be downloaded by hand`),
+      el('p', { className: 'muted' }, 'Their authors only allow downloads from the CurseForge website. Save them to your Downloads folder, then add them here.'),
+      list.map((m) => el('div', { className: 'mod plain' }, el('div', {}, el('strong', {}, m.title), el('p', {}, m.name)),
+        el('button', { onclick: guard(() => call('openManual', instance.id, m.name)) }, 'Open page'))),
+      el('div', {}, el('button', { className: 'primary', onclick: guard(async () => {
+        const { found, left } = await call('collectManual', instance.id);
+        toast(found.length ? `Added ${found.join(', ')}${left ? `. ${left} still missing` : ''}` : 'None of these files are in your Downloads folder yet.');
+        await showManual(); await showInstalled(); redraw();
+      }) }, 'Add downloaded files')))] : []));
+  };
 
   const showInstalled = async () => {
     const list = await call('listMods', instance.id);
-    have = new Set(list.map((m) => m.id));
-    const act = (fn) => guard(async (e) => { e.target.disabled = true; try { await fn(); } finally { await showInstalled(); showResults(); } });
+    have = new Set(list.map((m) => m.key));
+    const act = (fn) => guard(async (e) => { e.target.disabled = true; try { await fn(); } finally { await showInstalled(); redraw(); } });
     installed.replaceChildren(...(list.length ? list.map((m) => el('div', { className: `mod plain${m.enabled ? '' : ' off'}` },
       el('div', {}, el('strong', {}, m.title), el('p', {}, m.version ?? m.file)),
       el('div', { className: 'buttons' },
@@ -143,29 +166,126 @@ async function renderMods(instance) {
         el('button', { onclick: act(() => call('removeMod', instance.id, m.file)) }, 'Remove'))))
       : [el('p', { className: 'muted' }, 'No mods yet.')]));
   };
-  const showResults = () => results.replaceChildren(...hits.map((h) => el('div', { className: 'mod' },
+  await showManual();
+  await showInstalled();
+  redraw = finder(results, {
+    kind: 'mods', empty: `No mods for ${LOADER[instance.loader]} on ${instance.game} match that.`,
+    query: () => modQuery, setQuery: (text) => { modQuery = text; },
+    search: (text, offset) => call('searchMods', instance.id, sourceName, text, offset),
+    action: (h) => {
+      const added = have.has(`${sourceName}:${h.id}`), from = sourceName;
+      return el('button', { disabled: added, onclick: guard(async (e) => {
+        e.target.disabled = true; e.target.textContent = 'Adding';
+        try {
+          const done = await call('installMod', instance.id, from, h.id);
+          toast([done.added.length && `Added ${done.added.join(', ')}`, done.manual.length && `Download by hand: ${done.manual.join(', ')}`].filter(Boolean).join('. '));
+        } finally { await showManual(); await showInstalled(); redraw(); }
+      }) }, added ? 'Added' : 'Add');
+    },
+  });
+}
+
+/** A search box with a source switch and a result list. Returns a function that redraws the results. */
+function finder(box, { kind, empty, query, setQuery, search, action }) {
+  const input = el('input', { type: 'search', placeholder: `Search ${kind}`, 'aria-label': `Search ${kind}`, value: query() });
+  const source = el('select', { 'aria-label': 'Source' }, Object.entries(SOURCE).map(([value, label]) => el('option', { value }, label)));
+  source.value = sourceName;
+  const note = el('p', { className: 'note', role: 'status' }), list = el('div'), more = el('button', { className: 'more', hidden: true }, 'Show more');
+  box.replaceChildren(el('div', { className: 'finder' }, input, source), note, list, more);
+  let hits = [], ticket = 0, timer;
+  const draw = () => list.replaceChildren(...hits.map((h) => el('div', { className: 'mod' },
     h.icon ? el('img', { src: h.icon, alt: '', loading: 'lazy' }) : el('div', { className: 'blank' }),
     el('div', {}, el('strong', {}, h.title), ' ', el('span', { className: 'muted' }, `by ${h.author}`), el('p', { title: h.description }, h.description)),
-    el('button', { disabled: have.has(h.id), onclick: guard(async (e) => {
-      e.target.disabled = true; e.target.textContent = 'Adding';
-      try { const added = await call('installMod', instance.id, h.id); toast(`Added ${added.join(', ')}`); } finally { await showInstalled(); showResults(); }
-    }) }, have.has(h.id) ? 'Added' : 'Add'))));
-  const find = guard(async () => {
+    action(h))));
+  const find = guard(async (next = false) => {
     const mine = ++ticket;
+    more.hidden = true;
+    if (!next) hits = [];
+    if (sourceName === 'curseforge' && !state.curseforge) { note.textContent = ''; list.replaceChildren(keyForm(find)); return; }
     note.textContent = 'Searching';
+    if (!next) draw();
     try {
-      const found = await call('searchMods', instance.id, search.value.trim(), 0);
+      const found = await search(input.value.trim(), hits.length);
       if (mine !== ticket) return;
-      ({ hits } = found);
-      note.textContent = found.total ? '' : `No mods for ${LOADER[instance.loader]} on ${instance.game} match that.`;
-      showResults();
-    } catch (e) { if (mine === ticket) note.textContent = 'Modrinth could not be reached.'; throw e; }
+      const known = new Set(hits.map((h) => h.id));
+      hits.push(...found.hits.filter((h) => !known.has(h.id)));
+      note.textContent = hits.length ? '' : empty;
+      more.hidden = !found.hits.length || hits.length >= found.total;
+      draw();
+    } catch (e) { if (mine !== ticket) return; note.textContent = `${SOURCE[sourceName]} search did not work.`; throw e; }
   });
-  let timer;
-  search.addEventListener('input', () => { modQuery = search.value; clearTimeout(timer); timer = setTimeout(find, 300); });
-  await showInstalled();
-  await find();
+  input.addEventListener('input', () => { setQuery(input.value); clearTimeout(timer); timer = setTimeout(find, 300); });
+  source.addEventListener('change', () => { sourceName = source.value; find(); });
+  more.addEventListener('click', () => find(true));
+  find();
+  return draw;
 }
+
+function keyForm(done) {
+  const key = el('input', { type: 'password', autocomplete: 'off', 'aria-label': 'CurseForge API key' });
+  const save = el('button', { type: 'submit', className: 'primary' }, 'Save key');
+  return el('form', { className: 'keyform', onsubmit: guard(async (e) => {
+    e.preventDefault();
+    if (!key.value.trim()) return;
+    save.disabled = true;
+    try { await call('setCurseForgeKey', key.value); state = await call('state'); toast('CurseForge is ready'); done(); } finally { save.disabled = false; }
+  }) },
+  el('h3', {}, 'Connect CurseForge'),
+  el('p', { className: 'muted' }, 'CurseForge only answers apps that have an API key. Get one from its developer site and paste it here. It is encrypted and stays on this computer.'),
+  key, el('div', { className: 'buttons' }, save, el('button', { type: 'button', onclick: guard(() => call('openExternal', 'https://console.curseforge.com/')) }, 'Get a key')));
+}
+
+function renderPacks() {
+  const results = el('div');
+  $('#main').replaceChildren(
+    el('div', { className: 'head' }, el('h1', {}, 'Modpacks'), el('button', { onclick: guard(() => runPack(() => call('importPack'))) }, 'Import file')),
+    el('div', { id: 'progress', className: 'progress', hidden: true }),
+    el('section', { id: 'panel', className: 'panel' }, results));
+  $('#progress').style.marginTop = '16px';
+  renderProgress('pack');
+  finder(results, {
+    kind: 'modpacks', empty: 'No modpacks match that.', query: () => packQuery, setQuery: (text) => { packQuery = text; },
+    search: (text, offset) => call('searchPacks', sourceName, text, offset),
+    action: (h) => el('button', { onclick: guard(() => openPack(sourceName, h)) }, 'Install'),
+  });
+}
+
+async function runPack(start) {
+  if (state.installing) throw new Error('Another install is still running.');
+  delete progress.pack;
+  let made = null;
+  try { made = await start(); } finally { state = await call('state'); renderProgress('pack'); }
+  if (!made) return;
+  view = 'instance'; selected = made.id; tab = 'mods'; modQuery = '';
+  await refresh();
+  toast(`${made.name} is ready`);
+}
+
+const packForm = $('#pack form');
+async function openPack(source, hit) {
+  const field = packForm.elements, note = $('#pack-note'), submit = packForm.querySelector('[type=submit]'), select = field.namedItem('version');
+  $('#pack-title').textContent = hit.title;
+  field.namedItem('name').value = hit.title.slice(0, 60);
+  select.replaceChildren();
+  submit.disabled = true;
+  note.textContent = 'Loading versions';
+  packForm.onsubmit = guard(async (e) => {
+    e.preventDefault();
+    const options = { source, project: hit.id, versionId: select.value, name: field.namedItem('name').value };
+    $('#pack').close();
+    await runPack(() => { const work = call('installPack', options); state.installing = 'pack'; renderProgress('pack'); return work; });
+  });
+  $('#pack').showModal();
+  try {
+    const list = await call('packVersions', source, hit.id);
+    select.replaceChildren(...list.map((v) => el('option', { value: v.id }, `${v.name} (Minecraft ${v.game})`)));
+    if (list.length) select.value = (list.find((v) => v.stable) ?? list[0]).id;
+    note.textContent = list.length ? '' : 'This modpack has no files.';
+    submit.disabled = !list.length;
+  } catch (e) { $('#pack').close(); throw e; }
+}
+packForm.querySelector('[data-close]').addEventListener('click', () => $('#pack').close());
+$('#packs').addEventListener('click', () => { view = 'packs'; renderSide(); renderMain(); });
 
 async function renderLog(instance) {
   const lines = await call('log', instance.id);
@@ -185,6 +305,7 @@ function renderSettings(instance) {
     el('h3', {}, 'All instances'),
     el('div', {}, el('div', { className: 'muted' }, 'Stored in'), el('div', { className: 'path' }, state.dataDir)),
     el('div', {}, el('button', { onclick: guard(async () => { if (await call('chooseDataFolder')) { await refresh(); toast('Folder changed. Existing instances stay in the old folder.'); } }) }, 'Change folder')),
+    state.curseforge && el('div', {}, el('button', { onclick: guard(async () => { await call('setCurseForgeKey', ''); await refresh(); toast('CurseForge key removed'); }) }, 'Remove CurseForge key')),
     el('p', { className: 'muted' }, `Ashlar Launcher ${state.version}. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.`)));
 }
 
@@ -232,6 +353,7 @@ form.addEventListener('submit', guard(async (e) => {
   const value = (n) => field.namedItem(n).value;
   const made = await call('createInstance', { name: value('name'), game: value('game'), loader: value('loader'), loaderVersion: value('loaderVersion') || null });
   $('#create').close();
+  view = 'instance';
   selected = made.id;
   modQuery = '';
   await refresh();
@@ -248,9 +370,9 @@ async function signIn() {
 $('#signin-cancel').addEventListener('click', () => $('#signin').close());
 $('#signin').addEventListener('close', () => call('cancelSignIn'));
 
-window.ashlar.on('progress', (p) => { progress[p.id] = p; state.installing = p.id; if (p.id === selected) renderPlay(); });
+window.ashlar.on('progress', (p) => { progress[p.id] = p; state.installing = p.id; if (view === 'instance' && p.id === selected) renderPlay(); else if (view === 'packs' && p.id === 'pack') renderProgress('pack'); });
 window.ashlar.on('log', ({ id, lines }) => {
-  if (id !== selected || tab !== 'log') return;
+  if (view !== 'instance' || id !== selected || tab !== 'log') return;
   const log = $('#log'), panel = $('#panel');
   if (!log) return guard(renderLog)(current());
   const following = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 40;
@@ -262,7 +384,7 @@ window.ashlar.on('exit', guard(async ({ id, code, stopped }) => {
   state = await call('state');
   renderSide();
   renderPlay();
-  if (code && !stopped) { if (id === selected) { tab = 'log'; renderMain(); } toast(`Minecraft closed unexpectedly (code ${code}). The game log may say why.`, true); }
+  if (code && !stopped) { if (view === 'instance' && id === selected) { tab = 'log'; renderMain(); } toast(`Minecraft closed unexpectedly (code ${code}). The game log may say why.`, true); }
 }));
 window.ashlar.on('signin', guard(async ({ ok, message }) => { $('#signin').close(); await refresh(); if (!ok) throw new Error(message); toast('Signed in'); }));
 window.ashlar.on('state', guard(refresh));

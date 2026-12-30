@@ -72,14 +72,15 @@ export async function download({ url, file, sha1, sha512, size, signal }) {
   }
 }
 
-/** Run a worker over items with limited concurrency. Stops at the first error. */
+/** Run a worker over items with limited concurrency. After an error it starts nothing new, waits for running work, then throws. */
 export async function pool(items, limit, worker) {
-  let next = 0, failed = false;
+  let next = 0, failure;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (!failed && next < items.length) {
-      try { await worker(items[next++]); } catch (e) { failed = true; throw e; }
+    while (!failure && next < items.length) {
+      try { await worker(items[next++]); } catch (e) { failure ??= { error: e }; }
     }
   }));
+  if (failure) throw failure.error;
 }
 
 export async function downloadAll(files, { onProgress, signal, limit = 24 } = {}) {

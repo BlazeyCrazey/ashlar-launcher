@@ -18,6 +18,8 @@ button:disabled { opacity: .5; cursor: default; }
 .primary { background: var(--lichen); color: var(--on-lichen); font-weight: 600; }
 .primary:hover:not(:disabled) { background: #dfea74; }
 
+aside > .new + .new { margin-top: -9px; }
+aside > .new[aria-current=true] { background: var(--raised); box-shadow: inset 4px 0 var(--lichen); }
 aside { background: var(--joint); padding: 16px 12px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; padding: 0 4px; }
 .brand svg { width: 28px; fill: var(--lichen); }
@@ -59,6 +61,17 @@ main { display: flex; flex-direction: column; min-height: 0; }
 .mod button { background: var(--raised); }
 .mod button:hover:not(:disabled) { background: var(--edge); }
 .mod.off strong { color: var(--muted); text-decoration: line-through; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 28px 0; }
+.head h1 { font-size: 30px; }
+.subhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.panel .subhead h3 { margin: 0; }
+.finder { display: flex; gap: 8px; margin-bottom: 10px; }
+.finder select { width: auto; }
+.manual { background: var(--block); box-shadow: inset 4px 0 var(--rust); padding: 14px 16px 14px 20px; margin-bottom: 20px; display: grid; gap: 10px; }
+.manual .mod { margin: 0; padding: 0; background: none; }
+.keyform { background: var(--block); padding: 16px 20px; display: grid; gap: 12px; max-width: 560px; }
+.keyform h3 { margin: 0; }
+.more { margin-top: 10px; }
 .buttons, .actions { display: flex; gap: 8px; }
 pre { font: 12px/1.55 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .settings { max-width: 460px; display: grid; gap: 16px; }
