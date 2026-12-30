@@ -1,4 +1,4 @@
-// Turns src/assets/icon.svg into icon.ico and icon.png. Run with: npm run icon
+// Turns icon.svg (and icon-small.svg, up to 32 px) in src/assets into icon.ico and icon.png. Run with: npm run icon
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs/promises';
 
@@ -24,10 +24,11 @@ function bitmap(size, rgba) {
 }
 
 app.whenReady().then(async () => {
-  const svg = await fs.readFile(new URL('icon.svg', folder), 'utf8');
+  const [large, small] = await Promise.all(['icon.svg', 'icon-small.svg'].map((name) => fs.readFile(new URL(name, folder), 'utf8')));
   const win = new BrowserWindow({ show: false });
   await win.loadURL('about:blank');
   const render = async (size) => {
+    const svg = size <= 32 ? small : large;
     const sized = `data:image/svg+xml;base64,${Buffer.from(svg.replace('<svg ', `<svg width="${size}" height="${size}" `)).toString('base64')}`;
     const { png, rgba } = await win.webContents.executeJavaScript(`(async () => {
       const image = new Image(); image.src = ${JSON.stringify(sized)}; await image.decode();

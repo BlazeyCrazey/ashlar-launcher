@@ -1,7 +1,7 @@
 {
   "name": "ashlar-launcher",
   "productName": "Ashlar Launcher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A Minecraft: Java Edition launcher with separate instances and mod loader support.",
   "private": true,
   "type": "module",
@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "yauzl": "^3.4.0"
+    "yauzl": "^3.4.0",
+    "yazl": "^3.3.1"
   },
   "devDependencies": {
     "electron": "^45.8.3",

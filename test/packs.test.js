@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { layout } from '../src/core/store.js';
 import { listInstances, createInstance } from '../src/core/instances.js';
 import { importPack, installPack, packPath, readCurseForgeManifest, readModrinthIndex } from '../src/core/packs.js';
-import { checkDownloadUrl, collectManual, installMod, listManual, listMods } from '../src/core/mods.js';
+import { checkDownloadUrl, collectManual, installContent, listManual, listContent } from '../src/core/mods.js';
 import { curseforge } from '../src/core/sources/curseforge.js';
 
 const sha1 = (text) => createHash('sha1').update(text).digest('hex');
@@ -74,11 +74,11 @@ const manifest = (files) => JSON.stringify({ manifestType: 'minecraftModpack', m
 test('CurseForge: search, install with required mods, key kept away from downloads', async (t) => {
   const { dirs, fake, source } = await setup(t);
   const instance = await createInstance(dirs, { name: 'x', game: '1.21.1', loader: 'fabric', loaderVersion: '1' });
-  assert.deepEqual((await source.search({ type: 'mod', text: 'a b', game: '1.21.1', loader: 'quilt' })).hits.map((h) => h.id), ['1', '2']);
+  assert.deepEqual((await source.search({ kind: 'mods', text: 'a b', game: '1.21.1', loader: 'quilt' })).hits.map((h) => h.id), ['1', '2']);
   assert.match(fake.seen.queries[0], /modLoaderType=4/);
-  const result = await installMod(instance, 'curseforge', source, '1', { checkUrl: any });
+  const result = await installContent(instance, 'curseforge', source, '1', 'mods', { checkUrl: any });
   assert.deepEqual(result, { added: ['library', 'main'], manual: [] });
-  assert.deepEqual((await listMods(instance)).map((m) => [m.file, m.key]), [['library.jar', 'curseforge:2'], ['main.jar', 'curseforge:1']]);
+  assert.deepEqual((await listContent(instance)).map((m) => [m.file, m.key]), [['library.jar', 'curseforge:2'], ['main.jar', 'curseforge:1']]);
   assert.equal(fake.seen.downloadKeys.size, 0);
   await assert.rejects(curseforge({ key: 'bad', base: fake.base }).check(), /did not accept/);
 });
@@ -86,13 +86,13 @@ test('CurseForge: search, install with required mods, key kept away from downloa
 test('CurseForge: files that must be downloaded by hand are listed and then picked up', async (t) => {
   const { root, dirs, source } = await setup(t);
   const instance = await createInstance(dirs, { name: 'x', game: '1.21.1', loader: 'fabric', loaderVersion: '1' });
-  assert.deepEqual(await installMod(instance, 'curseforge', source, '3', { checkUrl: any }), { added: [], manual: ['blocked'] });
+  assert.deepEqual(await installContent(instance, 'curseforge', source, '3', 'mods', { checkUrl: any }), { added: [], manual: ['blocked'] });
   assert.equal((await listManual(instance))[0].page, 'https://www.curseforge.com/minecraft/mc-mods/blocked/download/31');
   await fs.writeFile(path.join(root, 'blocked.jar'), 'wrong file!');
   assert.deepEqual(await collectManual(instance, root), { found: [], left: 1 });
   await fs.writeFile(path.join(root, 'blocked.jar'), 'blocked.jar');
   assert.deepEqual(await collectManual(instance, root), { found: ['blocked'], left: 0 });
-  assert.equal((await listMods(instance))[0].key, 'curseforge:3');
+  assert.equal((await listContent(instance))[0].key, 'curseforge:3');
 });
 
 test('CurseForge modpack: mods, resource packs, settings and blocked files', async (t) => {
@@ -104,7 +104,7 @@ test('CurseForge modpack: mods, resource packs, settings and blocked files', asy
   assert.deepEqual([made.name, made.game, made.loader, made.loaderVersion], ['Pack', '1.21.1', 'fabric', '0.16.0']);
   assert.equal(await fs.readFile(path.join(made.gameDir, 'config/a.txt'), 'utf8'), 'hello');
   assert.equal(await fs.readFile(path.join(made.gameDir, 'resourcepacks/pretty.zip'), 'utf8'), 'pretty.zip');
-  assert.deepEqual((await listMods(made)).map((m) => m.title), ['main']);
+  assert.deepEqual((await listContent(made)).map((m) => m.title), ['main']);
   assert.deepEqual((await listManual(made)).map((m) => m.name), ['blocked.jar']);
 });
 

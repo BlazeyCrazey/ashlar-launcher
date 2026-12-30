@@ -12,7 +12,7 @@ import { layout, safeJoin } from '../src/core/store.js';
 import { createInstance, getInstance, listInstances, updateInstance } from '../src/core/instances.js';
 import { buildCommand, plainLog } from '../src/core/launch.js';
 import { download, downloadAll } from '../src/core/http.js';
-import { listMods, setModEnabled } from '../src/core/mods.js';
+import { listContent, setEnabled } from '../src/core/mods.js';
 
 const windows = { name: 'windows', version: '10.0.19045', arch: 'x86_64' };
 const temp = () => fs.mkdtemp(path.join(os.tmpdir(), 'ashlar-test-'));
@@ -121,8 +121,8 @@ test('mods: listed and switched on and off', async () => {
   const dirs = layout(await temp());
   const i = await createInstance(dirs, { name: 'm', game: '1.21', loader: 'fabric', loaderVersion: '1' });
   await fs.writeFile(path.join(i.gameDir, 'mods', 'a.jar'), '');
-  await setModEnabled(i, 'a.jar', false);
-  assert.deepEqual((await listMods(i)).map((m) => [m.file, m.enabled]), [['a.jar.disabled', false]]);
-  await assert.rejects(setModEnabled(i, '..\\x.jar', true));
+  await setEnabled(i, 'mods', 'a.jar', false);
+  assert.deepEqual((await listContent(i)).map((m) => [m.file, m.enabled]), [['a.jar.disabled', false]]);
+  await assert.rejects(setEnabled(i, 'mods', '..\\x.jar', true));
   await fs.rm(dirs.root, { recursive: true });
 });

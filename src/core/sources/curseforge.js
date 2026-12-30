@@ -1,7 +1,7 @@
 import { getJson } from '../http.js';
 
 const MINECRAFT = 432;
-const CLASS = { mod: 6, modpack: 4471 };
+const CLASS = { mods: 6, resourcepacks: 12, shaderpacks: 6552, modpacks: 4471 };
 const LOADER = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 const FOLDER = { 6: 'mods', 12: 'resourcepacks', 6552: 'shaderpacks' };
 const RELEASE = 1, REQUIRED = 3, SHA1 = 1;
@@ -31,25 +31,35 @@ export function curseforge({ key, base = 'https://api.curseforge.com' }) {
   const mod = async (id) => (await call(`/mods/${Number(id)}`)).data;
   const filesFor = async (id, params) => (await call(`/mods/${Number(id)}/files?${query({ pageSize: 50, ...params })}`)).data;
   const newest = (files) => [...files].sort((a, b) => Date.parse(b.fileDate) - Date.parse(a.fileDate));
+  const best = (files) => files.find((f) => f.releaseType === RELEASE) ?? files[0];
+  /** Files that fit the instance, newest first. Only mods depend on the loader. */
+  const fitting = async (instance, id, kind) => {
+    if (kind !== 'mods') return newest(await filesFor(id, { gameVersion: instance.game }));
+    for (const loader of instance.loader === 'quilt' ? ['quilt', 'fabric'] : [instance.loader]) {
+      const files = newest(await filesFor(id, { gameVersion: instance.game, modLoaderType: LOADER[loader] }));
+      if (files.length) return files;
+    }
+    return [];
+  };
   const chunks = (list, size = 500) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
   return {
     check: () => call(`/games/${MINECRAFT}`),
-    async search({ type, text = '', offset = 0, game, loader }) {
-      const params = { gameId: MINECRAFT, classId: CLASS[type], searchFilter: text, sortField: 2, sortOrder: 'desc', pageSize: 20, index: offset };
+    async search({ kind, text = '', offset = 0, game, loader }) {
+      const params = { gameId: MINECRAFT, classId: CLASS[kind], searchFilter: text, sortField: 2, sortOrder: 'desc', pageSize: 20, index: offset };
       // Quilt runs Fabric mods, and most of its mods are listed that way.
-      if (type === 'mod') Object.assign(params, { gameVersion: game, modLoaderType: LOADER[loader === 'quilt' ? 'fabric' : loader] });
+      if (game) params.gameVersion = game;
+      if (kind === 'mods') Object.assign(params, { modLoaderType: LOADER[loader === 'quilt' ? 'fabric' : loader] });
       const { data, pagination } = await call(`/mods/search?${query(params)}`);
-      return { total: Math.min(pagination.totalCount, 10_000), hits: data.map((m) => ({ id: String(m.id), title: m.name, description: m.summary, icon: m.logo?.thumbnailUrl, author: m.authors?.[0]?.name ?? 'unknown' })) };
+      return { total: Math.min(pagination.totalCount, 10_000), hits: data.map((m) => ({ id: String(m.id), title: m.name, description: m.summary, icon: m.logo?.thumbnailUrl, author: m.authors?.[0]?.name ?? 'unknown', downloads: m.downloadCount })) };
     },
-    async latest(instance, id) {
-      const loaders = instance.loader === 'quilt' ? ['quilt', 'fabric'] : [instance.loader];
-      for (const loader of loaders) {
-        const files = newest(await filesFor(id, { gameVersion: instance.game, modLoaderType: LOADER[loader] }));
-        const best = files.find((f) => f.releaseType === RELEASE) ?? files[0];
-        if (best) return describe(best, await mod(id));
-      }
-      return null;
+    async latest(instance, id, kind = 'mods') {
+      const file = best(await fitting(instance, id, kind));
+      return file ? describe(file, await mod(id)) : null;
+    },
+    async newer(instance, id, fileName, kind) {
+      const files = await fitting(instance, id, kind), next = best(files);
+      return files.findIndex((f) => f.fileName === fileName) > files.indexOf(next) ? { version: next.displayName } : null;
     },
     file: async (project, id) => describe((await call(`/mods/${Number(project)}/files/${Number(id)}`)).data, await mod(project)),
     async packVersions(id) {

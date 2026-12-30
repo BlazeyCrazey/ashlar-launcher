@@ -4,8 +4,13 @@ import { spawn } from 'node:child_process';
 import { expandArguments } from './rules.js';
 import { VERSION } from './version.js';
 
+/** Split extra Java options the way a shell would, keeping quoted parts together. */
+export function splitOptions(text = '') {
+  return [...text.matchAll(/(?:[^\s"]+|"[^"]*")+/g)].map(([part]) => part.replaceAll('"', ''));
+}
+
 /** Build the Java command line. Without an account the game starts in Mojang's own demo mode. */
-export function buildCommand({ dirs, instance, install, account, memoryMb = 4096, width, height }) {
+export function buildCommand({ dirs, instance, install, account, memoryMb = 4096, width, height, javaOptions }) {
   const { version, nativesDir, logConfig, clientJar, classpath } = install;
   // Demo mode arrived in 1.3; older versions would ignore the flag and start the full game.
   if (!account && new Date(version.releaseTime) < new Date('2012-07-25')) throw new Error('This version has no demo. Sign in to play it.');
@@ -35,14 +40,14 @@ export function buildCommand({ dirs, instance, install, account, memoryMb = 4096
   const logging = logConfig ? [version.logging.client.argument.replace('${path}', logConfig)] : [];
   // Mojang's tuned defaults first; the instance's memory setting goes last and wins.
   const tuning = expand(version.arguments?.['default-user-jvm']);
-  const memory = [`-Xmx${memoryMb}M`];
+  const memory = [`-Xmx${memoryMb}M`, ...splitOptions(javaOptions)];
   return { command: install.java, args: [...tuning, ...memory, ...jvm, ...logging, version.mainClass, ...game], cwd: instance.gameDir };
 }
 
 /** log4j's XML output, turned back into plain lines. */
 export function plainLog(text) {
   return text
-    .replace(/<log4j:Event[^>]*?level="(\w+)"[^>]*?>\s*(?:<log4j:Message>)?\s*/g, '[$1] ')
+    .replace(/[ \t]*<log4j:Event[^>]*?level="(\w+)"[^>]*?>\s*(?:<log4j:Message>)?\s*/g, '[$1] ')
     .replace(/<!\[CDATA\[|\]\]>|<\/?log4j:[^>]*>/g, '')
     .split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim());
 }

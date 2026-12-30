@@ -2,40 +2,43 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://cdn.modrinth.com https://*.forgecdn.net">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: ashlar-file: https://cdn.modrinth.com https://*.forgecdn.net">
 <title>Ashlar Launcher</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<aside>
-  <div class="brand">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M12 4h8v6h-8zM8 12h6v6H8zM16 12h8v6h-8zM4 20h8v8H4zM20 20h8v8h-8z"/></svg>
-    <span>Ashlar</span>
-  </div>
-  <button id="new" class="new">New instance</button>
-  <button id="packs" class="new">Modpacks</button>
-  <button id="settings" class="new">Settings</button>
-  <nav id="list" aria-label="Instances"></nav>
-  <div id="update" class="update" role="status" hidden></div>
-  <div id="account" class="account"></div>
-</aside>
+<header><img src="../assets/icon-small.svg" alt=""><span>Ashlar Launcher</span></header>
+<nav aria-label="Main">
+  <button type="button" data-page="library">Library</button>
+  <button type="button" data-page="discover">Modpacks</button>
+  <button type="button" id="new">New</button>
+  <div id="recent" aria-label="Recent instances"></div>
+  <button type="button" data-page="settings">Settings</button>
+  <button type="button" id="account"></button>
+</nav>
 <main id="main"></main>
+<footer>
+  <div id="update" role="status" hidden></div>
+  <div id="dock" hidden><span role="status"></span><progress aria-label="Install progress"></progress><button type="button" id="cancel">Cancel</button></div>
+</footer>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <dialog id="create" aria-labelledby="create-title">
   <form method="dialog">
-    <h2 id="create-title">New instance</h2>
-    <label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
-    <div class="row">
+    <h2 id="create-title"></h2>
+    <label id="name-row">Name <input name="name" maxlength="60" required autocomplete="off"></label>
+    <div class="pair">
       <label>Minecraft version <select name="game"></select></label>
       <label>Mod loader <select name="loader">
         <option value="vanilla">None (vanilla)</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option>
       </select></label>
     </div>
-    <label class="check"><input type="checkbox" name="snapshots"> Show snapshots and old versions</label>
     <label id="loader-row" hidden>Loader version <select name="loaderVersion"></select></label>
-    <p id="create-note" class="note" role="status"></p>
-    <div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create instance</button></div>
+    <label class="check"><input type="checkbox" class="switch" name="snapshots"> Show snapshots and old versions</label>
+    <label id="group-row">Group <input name="group" maxlength="40" list="group-names" placeholder="None" autocomplete="off"></label>
+    <datalist id="group-names"></datalist>
+    <p id="create-note" class="muted" role="status"></p>
+    <div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary"></button></div>
   </form>
 </dialog>
 
@@ -44,7 +47,7 @@
     <h2 id="pack-title"></h2>
     <label>Instance name <input name="name" maxlength="60" required autocomplete="off"></label>
     <label>Modpack version <select name="version"></select></label>
-    <p id="pack-note" class="note" role="status"></p>
+    <p id="pack-note" class="muted" role="status"></p>
     <div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Install modpack</button></div>
   </form>
 </dialog>
@@ -53,7 +56,7 @@
   <h2 id="signin-title">Sign in with Microsoft</h2>
   <p>Open Microsoft’s page and enter this code. This window closes by itself when you’re done.</p>
   <output id="code"></output>
-  <div class="actions"><button type="button" id="signin-cancel">Cancel</button><button type="button" id="signin-open" class="primary">Copy code and open page</button></div>
+  <div class="actions"><button type="button" data-close>Cancel</button><button type="button" id="signin-open" class="primary">Copy code and open page</button></div>
 </dialog>
 <script type="module" src="app.js"></script>
 </body>

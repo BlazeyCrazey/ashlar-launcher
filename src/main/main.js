@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, protocol, safeStorage, shell } from 'electron';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,8 @@ import { getManifest } from '../core/versions.js';
 import { listLoaderVersions } from '../core/loaders.js';
 import * as instances from '../core/instances.js';
 import * as mods from '../core/mods.js';
+import * as files from '../core/files.js';
+import { exportPack } from '../core/export.js';
 import { installInstance } from '../core/install.js';
 import { launch } from '../core/launch.js';
 import { modrinth } from '../core/sources/modrinth.js';
@@ -26,6 +29,7 @@ const sources = { modrinth: modrinth() }; // curseforge joins once there is a ke
 
 let win, dirs, settings, updates, account = null, signIn = null, installing = null;
 const running = new Map(); // instance id -> child process
+const crashes = new Map(); // instance id -> newest crash report
 const logs = new Map(); // instance id -> recent lines
 
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
@@ -70,6 +74,10 @@ const openExternal = (url) => {
 
 const get = (id) => instances.getInstance(dirs, id);
 const notRunning = (id) => { if (running.has(id) || installing?.id === id) throw new Error('Close the game first.'); };
+const open = async (target) => { const error = await shell.openPath(target); if (error) throw new Error(error); };
+const ACCENTS = ['lichen', 'copper', 'amethyst', 'diamond', 'redstone'];
+const prefs = () => ({ accent: settings.accent ?? 'lichen', minimizeOnPlay: settings.minimizeOnPlay ?? false, defaultMemoryMb: settings.defaultMemoryMb ?? 4096 });
+const EDITABLE = ['name', 'group', 'memoryMb', 'javaOptions', 'width', 'height', 'scene', 'seed', 'game', 'loader', 'loaderVersion'];
 
 /** One install at a time; reports progress under the given id. Returns null when cancelled. */
 async function exclusive(id, work) {
@@ -88,7 +96,7 @@ const api = {
   async state() {
     return {
       instances: await instances.listInstances(dirs), account: account && { id: account.id, name: account.name },
-      signInReady: Boolean(MICROSOFT_CLIENT_ID), curseforge: Boolean(sources.curseforge), update: updates.state, dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
+      signInReady: Boolean(MICROSOFT_CLIENT_ID), curseforge: Boolean(sources.curseforge), update: updates.state, prefs: prefs(), totalMemoryMb: Math.floor(os.totalmem() / 1048576), dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
     };
   },
   async versions() {
@@ -96,8 +104,27 @@ const api = {
     return { latest, versions: versions.map(({ id, type }) => ({ id, type })) };
   },
   loaderVersions: (loader, game) => listLoaderVersions(loader, game),
-  createInstance: (options) => instances.createInstance(dirs, options),
-  updateInstance: (id, { name, memoryMb }) => instances.updateInstance(dirs, id, { name, memoryMb }),
+  async setPrefs(changes) {
+    if (changes.accent !== undefined && !ACCENTS.includes(changes.accent)) throw new Error('Unknown color.');
+    if (changes.defaultMemoryMb !== undefined && !(changes.defaultMemoryMb >= 512 && changes.defaultMemoryMb <= 65536)) throw new Error('Memory must be between 512 and 65536 MB.');
+    for (const key of ['accent', 'minimizeOnPlay', 'defaultMemoryMb']) if (changes[key] !== undefined) settings[key] = changes[key];
+    await writeJson(settingsFile, settings);
+    return prefs();
+  },
+  createInstance: ({ name, group, game, loader, loaderVersion }) => instances.createInstance(dirs, { name, group, game, loader, loaderVersion, memoryMb: prefs().defaultMemoryMb }),
+  updateInstance(id, changes) {
+    if ('game' in changes) notRunning(id);
+    return instances.updateInstance(dirs, id, Object.fromEntries(EDITABLE.filter((k) => k in changes).map((k) => [k, changes[k]])));
+  },
+  duplicateInstance(id) {
+    notRunning(id);
+    return exclusive('copy', ({ onStatus }) => { onStatus({ step: 'Copying instance' }); return instances.duplicateInstance(dirs, id); });
+  },
+  async exportInstance(id) {
+    const instance = await get(id);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Export as modpack', defaultPath: path.join(app.getPath('downloads'), `${instance.name.replace(/[\\/:*?"<>|]/g, '_')}.mrpack`), filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+    return canceled ? null : exclusive('export', ({ onStatus }) => { onStatus({ step: 'Exporting modpack' }); return exportPack(instance, filePath, sources.modrinth); });
+  },
   async removeInstance(id) {
     notRunning(id);
     const instance = await get(id);
@@ -110,7 +137,7 @@ const api = {
     logs.delete(id);
     return true;
   },
-  async openFolder(id) { const error = await shell.openPath((await get(id)).gameDir); if (error) throw new Error(error); },
+  openFolder: async (id) => open((await get(id)).gameDir),
 
   async play(id) {
     notRunning(id);
@@ -120,7 +147,10 @@ const api = {
       const install = await installInstance(dirs, instance, { signal, onStatus });
       signal.throwIfAborted();
       logs.set(id, []);
-      const child = await launch({ dirs, instance, install, account: player, memoryMb: instance.memoryMb }, {
+      crashes.delete(id);
+      const started = Date.now();
+      await instances.updateInstance(dirs, id, { lastPlayed: started });
+      const child = await launch({ dirs, instance, install, account: player, memoryMb: instance.memoryMb, width: instance.width, height: instance.height, javaOptions: instance.javaOptions }, {
         onLog(lines) {
           const kept = logs.get(id) ?? [];
           kept.push(...lines);
@@ -128,10 +158,17 @@ const api = {
           logs.set(id, kept);
           send('log', { id, lines });
         },
-        onExit(code) { running.delete(id); send('exit', { id, code, stopped: child.killed }); },
+        async onExit(code) {
+          running.delete(id);
+          if (win?.isMinimized() && prefs().minimizeOnPlay) win.restore();
+          const crash = code ? await files.newestCrash(instance, started).catch(() => null) : null;
+          if (crash) crashes.set(id, crash);
+          try { await instances.updateInstance(dirs, id, { playedMs: ((await get(id)).playedMs ?? 0) + Date.now() - started }); } catch (e) { console.error('playtime', e.message); }
+          send('exit', { id, code, stopped: child.killed, crash: Boolean(crash) });
+        },
       });
       if (child.exitCode === null) running.set(id, child);
-      await instances.updateInstance(dirs, id, { lastPlayed: Date.now() });
+      if (prefs().minimizeOnPlay && running.has(id)) win?.minimize();
       return true;
     });
   },
@@ -139,11 +176,60 @@ const api = {
   stop(id) { running.get(id)?.kill(); },
   log: (id) => logs.get(id) ?? [],
 
-  async searchMods(id, name, text, offset) {
+  openCrash: (id) => (crashes.has(id) ? open(crashes.get(id)) : undefined),
+
+  async searchContent(id, kind, name, text, offset) {
     const { game, loader } = await get(id);
-    return source(name).search({ type: 'mod', text, offset, game, loader });
+    return source(name).search({ kind, text, offset, game, loader });
   },
-  installMod: async (id, name, project) => { notRunning(id); return mods.installMod(await get(id), name, source(name), project); },
+  installContent: async (id, kind, name, project) => { notRunning(id); return mods.installContent(await get(id), name, source(name), project, kind); },
+  listContent: async (id, kind) => mods.listContent(await get(id), kind),
+  setEnabled: async (id, kind, file, enabled) => { notRunning(id); return mods.setEnabled(await get(id), kind, file, enabled); },
+  async removeContent(id, kind, file) {
+    notRunning(id);
+    const instance = await get(id);
+    await shell.trashItem(mods.contentPath(instance, kind, file));
+    await mods.forgetContent(instance, kind, file);
+  },
+  async addFiles(id, kind) {
+    notRunning(id);
+    const instance = await get(id);
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Add files', properties: ['openFile', 'multiSelections'], filters: [kind === 'mods' ? { name: 'Mods', extensions: ['jar'] } : { name: 'Packs', extensions: ['zip'] }] });
+    return canceled ? [] : mods.addFiles(instance, kind, filePaths);
+  },
+  findUpdates: async (id, kind) => mods.findUpdates(await get(id), kind, sources),
+  async applyUpdates(id, kind, keys) {
+    notRunning(id);
+    const instance = await get(id);
+    return exclusive('updates', async ({ signal, onStatus }) => {
+      const manual = [];
+      for (const [i, key] of keys.entries()) {
+        signal.throwIfAborted();
+        onStatus({ step: 'Updating', done: i, total: keys.length });
+        const [name, project] = key.split(':');
+        manual.push(...(await mods.installContent(instance, name, source(name), project, kind)).manual);
+      }
+      return { updated: keys.length - manual.length, manual };
+    });
+  },
+
+  listWorlds: async (id) => files.listWorlds(await get(id)),
+  openWorld: async (id, name) => open(files.worldPath(await get(id), name)),
+  async backupWorld(id, name) { notRunning(id); return path.basename(await files.backupWorld(await get(id), name)); },
+  openBackups: async (id) => { const folder = path.join(instances.instanceFolder(dirs, id), 'backups'); await fs.mkdir(folder, { recursive: true }); await open(folder); },
+  async removeWorld(id, name, title) {
+    notRunning(id);
+    const target = files.worldPath(await get(id), name);
+    const { response } = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Move to Recycle Bin', 'Cancel'], defaultId: 1, cancelId: 1, message: `Remove the world “${String(title).slice(0, 80)}”?`, detail: 'It goes to the Recycle Bin.' });
+    if (response !== 0) return false;
+    await shell.trashItem(target);
+    return true;
+  },
+  listScreenshots: async (id) => files.listScreenshots(await get(id)),
+  openScreenshot: async (id, name) => open(files.screenshotPath(await get(id), name)),
+  copyScreenshot: async (id, name) => clipboard.writeImage(nativeImage.createFromPath(files.screenshotPath(await get(id), name))),
+  removeScreenshot: async (id, name) => shell.trashItem(files.screenshotPath(await get(id), name)),
+
   listManual: async (id) => mods.listManual(await get(id)),
   async openManual(id, name) {
     const item = (await mods.listManual(await get(id))).find((m) => m.name === name);
@@ -151,7 +237,7 @@ const api = {
   },
   collectManual: async (id) => { notRunning(id); return mods.collectManual(await get(id), app.getPath('downloads')); },
 
-  searchPacks: (name, text, offset) => source(name).search({ type: 'modpack', text, offset }),
+  searchPacks: (name, text, offset) => source(name).search({ kind: 'modpacks', text, offset }),
   packVersions: (name, project) => source(name).packVersions(project),
   installPack: (options) => exclusive('pack', (track) => installPack(dirs, {
     sourceName: options.source, project: options.project, versionId: options.versionId, name: options.name, sources: { ...sources, [options.source]: source(options.source) }, ...track,
@@ -224,9 +310,23 @@ ipcMain.handle('api', async (event, name, ...args) => {
   }
 });
 
+/** Pictures from an instance, for the interface: ashlar-file://shot/<instance>/<name> or ashlar-file://world/<instance>/<world>. */
+protocol.registerSchemesAsPrivileged([{ scheme: 'ashlar-file', privileges: { standard: true, secure: true } }]);
+async function picture(request) {
+  try {
+    const url = new URL(request.url), [id, name] = url.pathname.slice(1).split('/').map(decodeURIComponent);
+    const instance = await get(id);
+    const file = url.hostname === 'shot' ? files.screenshotPath(instance, name) : path.join(files.worldPath(instance, name), 'icon.png');
+    const image = nativeImage.createFromBuffer(await fs.readFile(file));
+    if (image.isEmpty()) return new Response(null, { status: 404 });
+    const width = Math.min(Number(url.searchParams.get('w')) || 480, image.getSize().width);
+    return new Response(image.resize({ width }).toJPEG(85), { headers: { 'Content-Type': 'image/jpeg' } });
+  } catch { return new Response(null, { status: 404 }); }
+}
+
 function createWindow() {
   win = new BrowserWindow({
-    width: 1120, height: 720, minWidth: 820, minHeight: 560, backgroundColor: '#1d2224', title: 'Ashlar Launcher', icon: path.join(here, '../assets/icon.ico'), autoHideMenuBar: true,
+    width: 1240, height: 800, minWidth: 900, minHeight: 600, backgroundColor: '#14191b', titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#a9b8b8', height: 40 }, title: 'Ashlar Launcher', icon: path.join(here, '../assets/icon.ico'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   win.removeMenu();
@@ -257,6 +357,7 @@ else {
       updater: app.isPackaged ? electronUpdater.autoUpdater : null, supported: app.isPackaged,
       automatic: settings.autoUpdate !== false, onChange: () => send('update', updates.state),
     });
+    protocol.handle('ashlar-file', picture);
     createWindow();
     if (app.isPackaged && settings.autoUpdate !== false) setTimeout(() => updates.check().catch((e) => console.error('update', e.message)), 3000);
   });

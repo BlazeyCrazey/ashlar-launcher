@@ -6,8 +6,12 @@ This is an early version, still in development.
 
 - Vanilla, Fabric, Quilt, Forge (1.13 and newer) and NeoForge
 - Installs the right Java for each version
-- Finds and adds mods from Modrinth and CurseForge, along with the mods they need
+- Finds and adds mods, resource packs and shaders from Modrinth and CurseForge, along with the mods they need
+- Updates installed mods and packs, and turns them on or off
 - Installs modpacks from both, or from a `.mrpack` or CurseForge `.zip` file
+- Exports an instance as a `.mrpack`, without worlds, logs or account files
+- Backs up worlds, and shows screenshots and the game log
+- Groups, copies and covers for instances, with their own memory, window size and Java options
 - Starts Mojang's demo until you sign in with an account that owns the game
 
 ## Run it
@@ -52,12 +56,12 @@ To publish a version:
 |---|---|
 | `npm test` | Unit tests |
 | `npm run smoke -- fabric 1.21.4` | Really installs and starts a version, in `.testdata/` |
-| `npm run icon` | Redraws the app icon from `src/assets/icon.svg` |
+| `npm run icon` | Redraws the app icon from `icon.svg` and `icon-small.svg` in `src/assets/` |
 | `npm run dist` | Builds the Windows installer in `dist/` |
 
 ## Where things are
 
-- `src/core`: installing, launching, sign-in, mods. No Electron code, so it can be tested alone.
+- `src/core`: installing, launching, sign-in, mods, worlds, export. No Electron code, so it can be tested alone.
 - `src/main`: the desktop window and what the interface is allowed to do.
 - `src/renderer`: the interface.
 

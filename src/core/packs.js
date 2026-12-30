@@ -4,7 +4,7 @@ import { download, downloadAll } from './http.js';
 import { safeJoin } from './store.js';
 import { createInstance } from './instances.js';
 import { neoForgePrefix, forgeSupported } from './loaders.js';
-import { addManual, checkDownloadUrl, writeRecord } from './mods.js';
+import { KINDS, addManual, checkDownloadUrl, writeRecord } from './mods.js';
 import { eachEntry, readEntry, writeEntry } from './zip.js';
 
 // The hosts that Modrinth's pack format allows.
@@ -53,14 +53,17 @@ export async function importPack(dirs, archive, { sources, name, pack, onStatus 
     files = chosen.map((f) => ({ path: f.path, url: checkUrl(f.downloads[0], MRPACK_HOSTS), sha1: f.hashes.sha1, sha512: f.hashes.sha512, size: f.fileSize }));
     const projects = new Map(files.map((f) => [f.path, f.url.match(/^https:\/\/cdn\.modrinth\.com\/data\/([^/]+)\//)?.[1]]));
     const titles = await sources.modrinth.titles([...new Set([...projects.values()].filter(Boolean))]).catch(() => ({})); // names are only for show
-    for (const [file, project] of projects) if (project && /^mods\/[^/]+\.jar$/i.test(file)) record[`modrinth:${project}`] = { file: path.posix.basename(file), title: titles[project] ?? path.posix.basename(file, '.jar') };
+    for (const [file, project] of projects) {
+      const [, folder, name] = file.match(/^(mods|resourcepacks|shaderpacks)\/([^/]+)$/) ?? [];
+      if (project && folder && KINDS[folder].test(name)) record[`modrinth:${project}`] = { file: name, title: titles[project] ?? name.replace(/\.\w+$/, ''), folder };
+    }
   } else {
     if (!sources.curseforge) throw new Error('Add a CurseForge API key first. CurseForge modpacks only list file numbers, which need the key to look up.');
     onStatus({ step: 'Looking up mods' });
     const found = await sources.curseforge.files(data.files);
     manual = found.filter((f) => !f.url);
     files = found.filter((f) => f.url).map((f) => ({ path: `${f.folder}/${f.name}`, url: checkUrl(f.url), sha1: f.sha1, size: f.size }));
-    for (const f of found) if (f.url && f.folder === 'mods') record[`curseforge:${f.project}`] = { file: f.name, title: f.title, version: f.version };
+    for (const f of found) if (f.url) record[`curseforge:${f.project}`] = { file: f.name, title: f.title, version: f.version, folder: f.folder };
   }
 
   return createInstance(dirs, { name: name || info.name, game: info.game, loader: info.loader, loaderVersion: info.loaderVersion, pack: { ...pack, name: info.name, version: info.version } }, async (instance) => {
