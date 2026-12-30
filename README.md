@@ -47,3 +47,7 @@ Instances are stored in the app's data folder. You can change that in an instanc
 Setting `ASHLAR_HOME` keeps everything in another folder, which is useful for testing.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
+
+## License
+
+[MIT](LICENSE)
