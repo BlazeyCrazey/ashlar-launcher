@@ -163,7 +163,7 @@ ipcMain.handle('api', async (event, name, ...args) => {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1120, height: 720, minWidth: 820, minHeight: 560, backgroundColor: '#1d2224', title: 'Ashlar Launcher', autoHideMenuBar: true,
+    width: 1120, height: 720, minWidth: 820, minHeight: 560, backgroundColor: '#1d2224', title: 'Ashlar Launcher', icon: path.join(here, '../assets/icon.ico'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   win.removeMenu();

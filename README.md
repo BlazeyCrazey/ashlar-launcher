@@ -35,6 +35,7 @@ If you build your own version, use your own application ID:
 |---|---|
 | `npm test` | Unit tests |
 | `npm run smoke -- fabric 1.21.4` | Really installs and starts a version, in `.testdata/` |
+| `npm run icon` | Redraws the app icon from `src/assets/icon.svg` |
 | `npm run dist` | Builds the Windows installer in `dist/` |
 
 ## Where things are

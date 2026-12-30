@@ -10,6 +10,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "smoke": "node scripts/smoke.js",
+    "icon": "electron scripts/icon.js",
     "dist": "electron-builder --win"
   },
   "dependencies": {
@@ -29,7 +30,8 @@
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "src/assets/icon.ico"
     },
     "nsis": {
       "oneClick": false,

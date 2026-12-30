@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Every edge sits on an even number, so the blocks stay sharp at 16 px. -->
+  <rect width="32" height="32" rx="6" fill="#1d2224"/>
+  <path fill="#dfea74" d="M12 4h8v6h-8z"/>
+  <path fill="#cfdc55" d="M8 12h6v6H8zM16 12h8v6h-8z"/>
+  <path fill="#b7c447" d="M4 20h8v8H4zM20 20h8v8h-8z"/>
+</svg>
