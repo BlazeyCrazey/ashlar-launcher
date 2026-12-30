@@ -13,6 +13,8 @@ import { launch } from '../core/launch.js';
 import { modrinth } from '../core/sources/modrinth.js';
 import { curseforge } from '../core/sources/curseforge.js';
 import { importPack, installPack } from '../core/packs.js';
+import electronUpdater from 'electron-updater';
+import { createUpdates } from './updates.js';
 import { startSignIn, finishSignIn, refreshAccount } from '../core/auth.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,7 +24,7 @@ const accountFile = path.join(app.getPath('userData'), 'account.bin');
 const keyFile = path.join(app.getPath('userData'), 'curseforge.bin');
 const sources = { modrinth: modrinth() }; // curseforge joins once there is a key
 
-let win, dirs, settings, account = null, signIn = null, installing = null;
+let win, dirs, settings, updates, account = null, signIn = null, installing = null;
 const running = new Map(); // instance id -> child process
 const logs = new Map(); // instance id -> recent lines
 
@@ -86,7 +88,7 @@ const api = {
   async state() {
     return {
       instances: await instances.listInstances(dirs), account: account && { id: account.id, name: account.name },
-      signInReady: Boolean(MICROSOFT_CLIENT_ID), curseforge: Boolean(sources.curseforge), dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
+      signInReady: Boolean(MICROSOFT_CLIENT_ID), curseforge: Boolean(sources.curseforge), update: updates.state, dataDir: dirs.root, running: [...running.keys()], installing: installing?.id ?? null, version: app.getVersion(),
     };
   },
   async versions() {
@@ -157,6 +159,18 @@ const api = {
   async importPack() {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Import a modpack', properties: ['openFile'], filters: [{ name: 'Modpacks', extensions: ['mrpack', 'zip'] }] });
     return canceled ? null : exclusive('pack', (track) => importPack(dirs, filePaths[0], { sources, ...track }));
+  },
+
+  checkUpdates: () => updates.check(),
+  async setAutoUpdate(on) {
+    settings.autoUpdate = Boolean(on);
+    await writeJson(settingsFile, settings);
+    updates.setAutomatic(settings.autoUpdate);
+  },
+  installUpdate() {
+    if (running.size) throw new Error('Close Minecraft first, then update.');
+    if (installing) throw new Error('Wait until the install has finished, then update.');
+    updates.install();
   },
 
   async setCurseForgeKey(value) {
@@ -239,6 +253,11 @@ else {
     useDataFolder();
     await loadAccount();
     await loadCurseForge();
+    updates = createUpdates({
+      updater: app.isPackaged ? electronUpdater.autoUpdater : null, supported: app.isPackaged,
+      automatic: settings.autoUpdate !== false, onChange: () => send('update', updates.state),
+    });
     createWindow();
+    if (app.isPackaged && settings.autoUpdate !== false) setTimeout(() => updates.check().catch((e) => console.error('update', e.message)), 3000);
   });
 }

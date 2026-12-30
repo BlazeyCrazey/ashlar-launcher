@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { VERSION } from './version.js';
 
-export const USER_AGENT = 'AshlarLauncher/0.1.0';
+export const USER_AGENT = `AshlarLauncher/${VERSION}`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

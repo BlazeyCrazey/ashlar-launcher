@@ -36,6 +36,16 @@ CurseForge only answers apps that have an API key. Get one at [console.curseforg
 
 Some authors only allow downloads from the CurseForge website. The launcher lists those files, opens their pages, and picks the files up from your Downloads folder.
 
+## Updates
+
+The installed launcher checks this repository's releases, downloads a newer version in the background and installs it when you close the launcher. You can turn that off in Settings.
+
+To publish a version:
+
+1. Raise `version` in `package.json` and commit it.
+2. Run `npm run dist`.
+3. Create a GitHub release tagged `v` plus the version, and attach three files from `dist/`: the installer, its `.blockmap`, and `latest.yml`. Without `latest.yml`, launchers will not see the update.
+
 ## Other commands
 
 | Command | What it does |
@@ -51,7 +61,7 @@ Some authors only allow downloads from the CurseForge website. The launcher list
 - `src/main`: the desktop window and what the interface is allowed to do.
 - `src/renderer`: the interface.
 
-Instances are stored in the app's data folder. You can change that in an instance's Settings tab.
+Instances are stored in the app's data folder. You can change that in Settings.
 Setting `ASHLAR_HOME` keeps everything in another folder, which is useful for testing.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

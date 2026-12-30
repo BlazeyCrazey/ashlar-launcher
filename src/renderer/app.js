@@ -64,8 +64,18 @@ function wall(instance) {
   return svg;
 }
 
+function renderUpdate() {
+  const { status, version, percent } = state.update, box = $('#update');
+  box.hidden = !['downloading', 'ready'].includes(status);
+  if (status === 'downloading') box.replaceChildren(`Downloading update ${version}${percent ? ` (${percent}%)` : ''}`);
+  if (status === 'ready') box.replaceChildren(`Update ${version} is ready`, el('button', { className: 'primary', onclick: guard(() => call('installUpdate')) }, 'Restart to update'));
+  const line = $('#update-status');
+  if (line) line.textContent = { unsupported: 'Updates only work in the installed launcher.', checking: 'Checking for updates', current: 'You have the newest version.', downloading: `Downloading ${version}`, ready: `Version ${version} is ready to install.`, error: state.update.message }[status] ?? '';
+}
+
 function renderSide() {
-  $('#packs').setAttribute('aria-current', String(view === 'packs'));
+  renderUpdate();
+  for (const name of ['packs', 'settings']) $(`#${name}`).setAttribute('aria-current', String(view === name));
   $('#list').replaceChildren(...state.instances.map((i) => el('button', {
     'aria-current': String(view === 'instance' && i.id === selected), onclick: () => { view = 'instance'; selected = i.id; modQuery = ''; renderSide(); renderMain(); },
   }, el('strong', {}, i.name), el('small', {}, `${i.game} · ${LOADER[i.loader]}${state.running.includes(i.id) ? ' · playing' : ''}`))));
@@ -76,6 +86,7 @@ function renderSide() {
 
 function renderMain() {
   if (view === 'packs') return renderPacks();
+  if (view === 'settings') return renderLauncherSettings();
   const instance = current();
   if (!instance) {
     const art = $('.brand svg').cloneNode(true);
@@ -285,7 +296,7 @@ async function openPack(source, hit) {
   } catch (e) { $('#pack').close(); throw e; }
 }
 packForm.querySelector('[data-close]').addEventListener('click', () => $('#pack').close());
-$('#packs').addEventListener('click', () => { view = 'packs'; renderSide(); renderMain(); });
+for (const name of ['packs', 'settings']) $(`#${name}`).addEventListener('click', () => { view = name; renderSide(); renderMain(); });
 
 async function renderLog(instance) {
   const lines = await call('log', instance.id);
@@ -301,12 +312,26 @@ function renderSettings(instance) {
     el('div', { className: 'buttons' },
       el('button', { className: 'primary', onclick: guard(async () => { await call('updateInstance', instance.id, { name: name.value, memoryMb: memory.value }); await refresh(); toast('Settings saved'); }) }, 'Save settings'),
       el('button', { onclick: guard(() => call('openFolder', instance.id)) }, 'Open folder'),
-      el('button', { onclick: guard(async () => { if (await call('removeInstance', instance.id)) await refresh(); }) }, 'Remove instance')),
-    el('h3', {}, 'All instances'),
-    el('div', {}, el('div', { className: 'muted' }, 'Stored in'), el('div', { className: 'path' }, state.dataDir)),
+      el('button', { onclick: guard(async () => { if (await call('removeInstance', instance.id)) await refresh(); }) }, 'Remove instance'))));
+}
+
+/** Settings for the whole launcher, rather than for one instance. */
+function renderLauncherSettings() {
+  const automatic = el('input', { type: 'checkbox', checked: state.update.automatic, onchange: guard(async (e) => { await call('setAutoUpdate', e.target.checked); state = await call('state'); }) });
+  const key = el('div');
+  $('#main').replaceChildren(el('div', { className: 'head' }, el('h1', {}, 'Settings')), el('section', { id: 'panel', className: 'panel' }, el('div', { className: 'settings' },
+    el('h3', {}, 'Launcher updates'),
+    el('label', { className: 'check' }, automatic, 'Update automatically'),
+    el('div', { className: 'buttons' }, el('button', { disabled: state.update.status === 'unsupported', onclick: guard(() => call('checkUpdates')) }, 'Check for updates'), el('span', { id: 'update-status', className: 'muted status', role: 'status' })),
+    el('h3', {}, 'Storage folder'),
+    el('p', { className: 'path' }, state.dataDir),
     el('div', {}, el('button', { onclick: guard(async () => { if (await call('chooseDataFolder')) { await refresh(); toast('Folder changed. Existing instances stay in the old folder.'); } }) }, 'Change folder')),
-    state.curseforge && el('div', {}, el('button', { onclick: guard(async () => { await call('setCurseForgeKey', ''); await refresh(); toast('CurseForge key removed'); }) }, 'Remove CurseForge key')),
-    el('p', { className: 'muted' }, `Ashlar Launcher ${state.version}. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.`)));
+    el('h3', {}, 'CurseForge'), key,
+    el('p', { className: 'muted' }, `Ashlar Launcher ${state.version}. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.`))));
+  key.replaceChildren(state.curseforge
+    ? el('button', { onclick: guard(async () => { await call('setCurseForgeKey', ''); await refresh(); toast('CurseForge key removed'); }) }, 'Remove API key')
+    : keyForm(refresh));
+  renderUpdate();
 }
 
 const form = $('#create form'), field = form.elements;
@@ -388,4 +413,5 @@ window.ashlar.on('exit', guard(async ({ id, code, stopped }) => {
 }));
 window.ashlar.on('signin', guard(async ({ ok, message }) => { $('#signin').close(); await refresh(); if (!ok) throw new Error(message); toast('Signed in'); }));
 window.ashlar.on('state', guard(refresh));
+window.ashlar.on('update', (update) => { state.update = update; renderUpdate(); });
 guard(refresh)();

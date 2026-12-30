@@ -2,6 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { expandArguments } from './rules.js';
+import { VERSION } from './version.js';
 
 /** Build the Java command line. Without an account the game starts in Mojang's own demo mode. */
 export function buildCommand({ dirs, instance, install, account, memoryMb = 4096, width, height }) {
@@ -19,7 +20,7 @@ export function buildCommand({ dirs, instance, install, account, memoryMb = 4096
     version_name: version.id, version_type: version.type, game_directory: instance.gameDir,
     assets_root: dirs.assets, assets_index_name: version.assetIndex.id, game_assets: legacyAssets,
     natives_directory: nativesDir, library_directory: dirs.libraries, classpath_separator: path.delimiter,
-    launcher_name: 'AshlarLauncher', launcher_version: '0.1.0',
+    launcher_name: 'AshlarLauncher', launcher_version: VERSION,
     classpath: [...classpath, clientJar].join(path.delimiter),
     resolution_width: String(width ?? ''), resolution_height: String(height ?? ''),
   };

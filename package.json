@@ -1,7 +1,7 @@
 {
   "name": "ashlar-launcher",
   "productName": "Ashlar Launcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Minecraft: Java Edition launcher with separate instances and mod loader support.",
   "private": true,
   "type": "module",
@@ -11,9 +11,10 @@
     "test": "node --test test/*.test.js",
     "smoke": "node scripts/smoke.js",
     "icon": "electron scripts/icon.js",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
@@ -36,6 +37,12 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
+    },
+    "artifactName": "Ashlar-Launcher-Setup-${version}.${ext}",
+    "publish": {
+      "provider": "github",
+      "owner": "BlazeyCrazey",
+      "repo": "ashlar-launcher"
     }
   },
   "license": "MIT"
