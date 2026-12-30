@@ -1,7 +1,7 @@
 {
   "name": "ashlar-launcher",
   "productName": "Ashlar Launcher",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A Minecraft: Java Edition launcher with separate instances and mod loader support.",
   "private": true,
   "type": "module",

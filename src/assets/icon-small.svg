@@ -1,8 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-  <!-- For 32 px and below: fewer stones, with every edge on a whole pixel at 16 px. -->
-  <rect width="16" height="16" rx="3" fill="#20292c"/>
-  <path fill="#a9bb3c" d="M6 7h4v7H6z"/>
-  <path fill="#cdd7d4" d="M2 7l3-4h1v4H5v7H2z"/>
-  <path fill="#97a6a6" d="M14 7l-3-4h-1v4h1v7h3z"/>
-  <path fill="#e4f06a" d="M6 2h4v4H6z"/>
+  <!-- For 32 px and below: one solid A, with its flat edges on whole pixels at 16 px. -->
+  <rect width="16" height="16" rx="3" fill="#d9e94f"/>
+  <path fill="#1b2427" d="M6 2h4l4 12h-4v-3a2 2 0 0 0-4 0v3H2z"/>
 </svg>

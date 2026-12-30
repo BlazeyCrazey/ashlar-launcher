@@ -35,13 +35,25 @@ const logs = new Map(); // instance id -> recent lines
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
 const useDataFolder = () => { dirs = layout(settings.dataDir ?? path.join(process.env.ASHLAR_HOME ? path.resolve(process.env.ASHLAR_HOME) : app.getPath('userData'), 'data')); };
 
+/** Read an encrypted file, or null when there is none or it cannot be read. */
+async function readSecret(file) {
+  try {
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(await fs.readFile(file));
+    if (shouldReEncrypt) await saveSecret(file, result).catch((e) => console.error('re-encrypt', e.message));
+    return result;
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('Could not read', path.basename(file), e.message);
+    return null;
+  }
+}
 async function saveSecret(file, text) {
-  if (!safeStorage.isEncryptionAvailable()) return; // keep it for this session only
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) return; // keep it for this session only
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, safeStorage.encryptString(text));
+  await fs.writeFile(file, await safeStorage.encryptStringAsync(text));
 }
 async function loadCurseForge() {
-  try { sources.curseforge = curseforge({ key: process.env.ASHLAR_CURSEFORGE_KEY || safeStorage.decryptString(await fs.readFile(keyFile)) }); } catch { delete sources.curseforge; }
+  const key = process.env.ASHLAR_CURSEFORGE_KEY || await readSecret(keyFile);
+  if (key) sources.curseforge = curseforge({ key });
 }
 const source = (name) => {
   if (!['modrinth', 'curseforge'].includes(name)) throw new Error('Unknown source.');
@@ -50,7 +62,7 @@ const source = (name) => {
 };
 
 async function loadAccount() {
-  try { account = JSON.parse(safeStorage.decryptString(await fs.readFile(accountFile))); } catch { account = null; }
+  try { account = JSON.parse(await readSecret(accountFile)); } catch { account = null; }
 }
 async function saveAccount(value) {
   account = value;
@@ -268,15 +280,6 @@ const api = {
     await saveSecret(keyFile, key);
     sources.curseforge = candidate;
   },
-  listMods: async (id) => mods.listMods(await get(id)),
-  setModEnabled: async (id, file, enabled) => { notRunning(id); return mods.setModEnabled(await get(id), file, enabled); },
-  async removeMod(id, file) {
-    notRunning(id);
-    const instance = await get(id);
-    await shell.trashItem(mods.modPath(instance, file));
-    await mods.forgetMod(instance, file);
-  },
-
   async signIn() {
     if (!MICROSOFT_CLIENT_ID) throw new Error('Sign-in is not set up in this build yet. See README.md.');
     signIn?.abort();
