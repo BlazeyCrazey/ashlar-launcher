@@ -64,6 +64,7 @@ To publish a version:
 - `src/core`: installing, launching, sign-in, mods, worlds, export. No Electron code, so it can be tested alone.
 - `src/main`: the desktop window and what the interface is allowed to do.
 - `src/renderer`: the interface.
+- `build`: the installer. `Setup.cs` is its window, compiled with the C# compiler that comes with Windows.
 
 Instances are stored in the app's data folder. You can change that in Settings.
 Setting `ASHLAR_HOME` keeps everything in another folder, which is useful for testing.
